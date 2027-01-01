@@ -4,13 +4,32 @@ hero_sms_state*.json
 hero_sms_state*.json.lock
 hero_sms_state*.json.*.tmp
 
+# Python 字节码、虚拟环境及测试缓存
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# AI 工具本地目录
+.agents/
+.workbuddy/
+
 # Claude Code 本地配置
 .claude/settings.local.json
 
-# 敏感配置文件
+# 敏感配置文件（环境配置模板可提交）
 .env
+.env.*
+!.env.example
+!.env.*.example
 tts_config.py
 idm_patch.py
+
+# 脚本生成的日志与音频
+*_ffmpeg_error.log
+ffmpeg_error.log
+Unit_English_Rhythm.mp3
 
 # 数字组合生成结果及历史排除列表
 easy_pins.txt
