@@ -1,9 +1,16 @@
+# HeroSMS 私密配置与本地运行状态（模板可提交）
+hero_sms_config.json
+hero_sms_state*.json
+hero_sms_state*.json.lock
+hero_sms_state*.json.*.tmp
+
 # Claude Code 本地配置
 .claude/settings.local.json
 
 # 敏感配置文件
 .env
 tts_config.py
+idm_patch.py
 
 # 数字组合生成结果及历史排除列表
 easy_pins.txt

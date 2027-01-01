@@ -1,8 +1,8 @@
-"""Edge 收藏夹链接可用性检查工具。
+"""Chrome / Edge 收藏夹链接可用性检查工具。
 
 功能:
-    - 自动定位 Edge 的 Bookmarks 文件（支持多个配置文件），也可手动选择
-      Bookmarks 文件或浏览器导出的 HTML 收藏夹
+    - 自动定位 Chrome / Edge 的 Bookmarks / AccountBookmarks 文件（支持多个配置文件），
+      也可手动选择文件或浏览器导出的 HTML 收藏夹
     - 多线程并发检测每个收藏链接是否仍然可用，可切换「使用系统代理 / 直连」
     - 按 可用 / 可疑 / 失效 / 跳过 分类展示，可排序、双击打开、导出 CSV 报告
 
@@ -47,7 +47,7 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Edg/131.0.0.0"
+    "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
 )
 
 # 无法用 HTTP 请求验证的协议，直接跳过。
@@ -111,41 +111,66 @@ class CheckResult:
 # ---------------------------------------------------------------- 收藏夹解析
 
 
+# 自动定位时按优先级扫描（Chrome 优先于 Edge；同一配置下账号书签优先于本地书签）。
+BROWSER_USER_DATA_DIRS = (
+    ("Google", "Chrome", "User Data"),
+    ("Microsoft", "Edge", "User Data"),
+)
+BOOKMARK_FILENAMES = ("AccountBookmarks", "Bookmarks")
+
+
 def find_bookmark_files() -> List[Path]:
-    """定位本机所有 Edge 配置文件下的 Bookmarks 文件。"""
-    bases: List[Path] = []
+    """定位本机 Chrome 与 Edge 配置文件下的书签文件（Chrome 优先）。"""
+    local_roots: List[Path] = []
     local_appdata = os.environ.get("LOCALAPPDATA")
     if local_appdata:
-        bases.append(Path(local_appdata) / "Microsoft" / "Edge" / "User Data")
+        local_roots.append(Path(local_appdata))
     user_profile = os.environ.get("USERPROFILE")
     if user_profile:
-        bases.append(
-            Path(user_profile) / "AppData" / "Local" / "Microsoft" / "Edge" / "User Data"
-        )
+        local_roots.append(Path(user_profile) / "AppData" / "Local")
 
-    found: List[Path] = []
+    bases: List[tuple[int, Path]] = []
+    seen_bases = set()
+    for priority, rel_parts in enumerate(BROWSER_USER_DATA_DIRS):
+        for root in local_roots:
+            base = root.joinpath(*rel_parts)
+            key = str(base).casefold()
+            if key in seen_bases:
+                continue
+            seen_bases.add(key)
+            bases.append((priority, base))
+
+    found: List[tuple[int, Path]] = []
     seen = set()
-    for base in bases:
+    for priority, base in bases:
         if not base.is_dir():
             continue
-        try:
-            candidates = list(base.glob("*/Bookmarks"))
-        except OSError:
-            continue
-        for candidate in candidates:
-            key = str(candidate).casefold()
-            if key in seen or not candidate.is_file():
+        for filename in BOOKMARK_FILENAMES:
+            try:
+                candidates = list(base.glob(f"*/{filename}"))
+            except OSError:
                 continue
-            seen.add(key)
-            found.append(candidate)
+            for candidate in candidates:
+                key = str(candidate).casefold()
+                if key in seen or not candidate.is_file():
+                    continue
+                seen.add(key)
+                found.append((priority, candidate))
 
-    # Default 配置排在前面。
-    found.sort(key=lambda p: (p.parent.name.casefold() != "default", p.parent.name))
-    return found
+    # Chrome 排在 Edge 前面，同一浏览器内 Default 配置排在前面，AccountBookmarks 优先于 Bookmarks。
+    found.sort(
+        key=lambda item: (
+            item[0],
+            item[1].parent.name.casefold() != "default",
+            item[1].parent.name.casefold(),
+            BOOKMARK_FILENAMES.index(item[1].name),
+        )
+    )
+    return [path for _, path in found]
 
 
-def parse_edge_bookmarks(path: Path) -> List[Bookmark]:
-    """解析 Edge/Chrome 的 JSON 格式收藏夹文件。"""
+def parse_chromium_bookmarks(path: Path) -> List[Bookmark]:
+    """解析 Chrome/Edge 的 JSON 格式收藏夹文件。"""
     raw = path.read_text(encoding="utf-8-sig")
     data = json.loads(raw)
     bookmarks: List[Bookmark] = []
@@ -225,7 +250,7 @@ def load_bookmarks(path_text: str) -> List[Bookmark]:
         parser = _BookmarkHTMLParser()
         parser.feed(path.read_text(encoding="utf-8-sig", errors="replace"))
         return parser.items
-    return parse_edge_bookmarks(path)
+    return parse_chromium_bookmarks(path)
 
 
 # ---------------------------------------------------------------- 结果缓存
@@ -510,7 +535,7 @@ class BookmarkCheckerApp:
         self.cache_entries: Dict[str, dict] = {}
         self.cache_path_text = ""
 
-        self.root.title("Edge 收藏夹链接检查")
+        self.root.title("Chrome / Edge 收藏夹链接检查")
         self.root.geometry("1180x720")
         self.root.minsize(900, 560)
         self._build_ui()
@@ -697,13 +722,13 @@ class BookmarkCheckerApp:
             self.path_var.set(current if current in values else values[0])
             self.summary_var.set(f"已找到 {len(values)} 个收藏夹文件")
         else:
-            self.summary_var.set("未自动找到 Edge 收藏夹，请手动选择")
+            self.summary_var.set("未自动找到 Chrome / Edge 收藏夹，请手动选择")
 
     def _browse(self) -> None:
         path = filedialog.askopenfilename(
             title="选择收藏夹文件",
             filetypes=[
-                ("收藏夹文件", "Bookmarks *.html *.htm"),
+                ("收藏夹文件", "Bookmarks AccountBookmarks *.html *.htm"),
                 ("所有文件", "*.*"),
             ],
         )
